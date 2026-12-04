@@ -10,25 +10,21 @@
 #include <sys/signalfd.h>
 #include <unistd.h>
 
-struct Rule
+typedef struct
 {
-  char *to_watch;
-  char *to_mv;
-  uint32_t mask;
-};
+  char *srcdir;
+  char *mvdir;
+  char *pattern;
 
-struct Config
-{
-  struct Rule *rules;
-  size_t size;
-  size_t capacity;
-};
-
-struct Observation
-{
   int wd;
-  int rule_id;
-};
+} Rule;
+
+typedef struct
+{
+  int cap; // alloc mem
+  int len; // actual size
+  Rule *rules;
+} Config;
 
 /**
  * preconditions:
@@ -39,14 +35,16 @@ struct Observation
  * ALLOCATES MEMORY AND ALWAYS CALLS config_destroy()
  * if a failure happens inside
  */
-int config_parse(const char *filename, struct Config *cnf);
-int config_destroy(struct Config *cnf);
+int config_parse(const char *filename, Config *cnf);
+int config_destroy(Config *cnf);
 
 #define CONFIGPATH "config.conf"
 
 int main(void)
 {
-  struct Config config = {0};
+  int status = EXIT_FAILURE;
+
+  Config config = {0};
 
   if (config_parse(CONFIGPATH, &config) == -1)
   {
@@ -54,14 +52,13 @@ int main(void)
     return EXIT_FAILURE;
   }
 
-  int ifd, sfd;
+  int ifd, sfd, epfd;
+  ifd = sfd = epfd = -1;
 
   if ((ifd = inotify_init1(IN_CLOEXEC)) == -1)
   {
-    perror("failed to init inotify\n");
-    config_destroy(&config);
-
-    return EXIT_FAILURE;
+    perror("inotify_init1\n");
+    goto cleanup;
   }
 
   sigset_t sigmask;
@@ -70,33 +67,46 @@ int main(void)
   sigaddset(&sigmask, SIGTERM);
   sigaddset(&sigmask, SIGINT);
 
+  // sigprocmask(SIG_BLOCK, &sigmask, NULL);
+
   if ((sfd = signalfd(-1, &sigmask, 0)) == -1)
   {
 
-    perror("failed to init singnalfd");
-
-    close(ifd);
-    config_destroy(&config);
-
-    return EXIT_FAILURE;
+    perror("signalfd\n");
+    goto cleanup;
   }
 
-  // ABSOLUTE
-  // UPPIES
+  if ((epfd = epoll_create1(EPOLL_CLOEXEC)) == -1)
+  {
+    perror("epoll_create1\n");
+    goto cleanup;
+  }
 
-  close(ifd);
-  close(sfd);
+  printf("ABSOLUTE UPPIES\n");
 
-  return EXIT_SUCCESS;
+  status = EXIT_SUCCESS;
+  goto cleanup;
+
+cleanup:
+  if (ifd != -1)
+    close(ifd);
+  if (sfd != -1)
+    close(sfd);
+  if (epfd != -1)
+    close(epfd);
+
+  config_destroy(&config);
+
+  return status;
 }
 
-int config_parse(const char *filename, struct Config *cnf)
+int config_parse(const char *filename, Config *cnf)
 {
   printf("config_parse\n");
   return 1;
 }
 
-int config_destroy(struct Config *cnf)
+int config_destroy(Config *cnf)
 {
 
   printf("config_destroy\n");
