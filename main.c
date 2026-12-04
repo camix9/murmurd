@@ -10,25 +10,21 @@
 #include <sys/signalfd.h>
 #include <unistd.h>
 
-struct Rule
+typedef struct
 {
-  char *to_watch;
-  char *to_mv;
-  uint32_t mask;
-};
+  char *srcdir;
+  char *mvdir;
+  char *pattern;
 
-struct Config
-{
-  struct Rule *rules;
-  size_t size;
-  size_t capacity;
-};
-
-struct Observation
-{
   int wd;
-  int rule_id;
-};
+} Rule;
+
+typedef struct
+{
+  Rule *rules;
+  int cap; // alloc mem
+  int len; // actual size
+} Config;
 
 /**
  * preconditions:
@@ -39,14 +35,14 @@ struct Observation
  * ALLOCATES MEMORY AND ALWAYS CALLS config_destroy()
  * if a failure happens inside
  */
-int config_parse(const char *filename, struct Config *cnf);
-int config_destroy(struct Config *cnf);
+int config_parse(const char *filename, Config *cnf);
+int config_destroy(Config *cnf);
 
 #define CONFIGPATH "config.conf"
 
 int main(void)
 {
-  struct Config config = {0};
+  Config config = {0};
 
   if (config_parse(CONFIGPATH, &config) == -1)
   {
@@ -58,7 +54,7 @@ int main(void)
 
   if ((ifd = inotify_init1(IN_CLOEXEC)) == -1)
   {
-    perror("failed to init inotify\n");
+    perror("inotify_init1\n");
     config_destroy(&config);
 
     return EXIT_FAILURE;
@@ -70,12 +66,27 @@ int main(void)
   sigaddset(&sigmask, SIGTERM);
   sigaddset(&sigmask, SIGINT);
 
+  // sigprocmask(SIG_BLOCK, &sigmask, NULL);
+
   if ((sfd = signalfd(-1, &sigmask, 0)) == -1)
   {
 
-    perror("failed to init singnalfd");
+    perror("signalfd\n");
 
     close(ifd);
+    config_destroy(&config);
+
+    return EXIT_FAILURE;
+  }
+
+  int epfd;
+
+  if ((epfd = epoll_create1(EPOLL_CLOEXEC)) == -1)
+  {
+    perror("epoll_create1\n");
+
+    close(ifd);
+    close(sfd);
     config_destroy(&config);
 
     return EXIT_FAILURE;
@@ -86,17 +97,18 @@ int main(void)
 
   close(ifd);
   close(sfd);
+  close(epfd);
 
   return EXIT_SUCCESS;
 }
 
-int config_parse(const char *filename, struct Config *cnf)
+int config_parse(const char *filename, Config *cnf)
 {
   printf("config_parse\n");
   return 1;
 }
 
-int config_destroy(struct Config *cnf)
+int config_destroy(Config *cnf)
 {
 
   printf("config_destroy\n");
