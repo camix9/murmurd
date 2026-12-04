@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 
+#include <errno.h>
 #include <signal.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -40,6 +41,7 @@ int config_destroy(Config *cnf);
 
 #define CONFIGPATH "config.conf"
 #define MAX_EPOLL_EVENTS 2
+#define READ_BUFSIZE 4096
 
 int main(void)
 {
@@ -117,20 +119,38 @@ int main(void)
 
     if (n == -1)
     {
-      continue;
+      if (errno == EINTR)
+        continue;
+      perror("epoll_wait\n");
+      goto cleanup;
     }
 
     for (int i = 0; i < n; ++i)
     {
       if (events[i].data.fd == ifd)
       {
-        char buf[100000000];
-        ssize_t rr = read(ifd, &buf, 100000000);
+        char buf[READ_BUFSIZE]
+            __attribute__((aligned(__alignof__(struct inotify_event))));
+        ssize_t size = read(events[i].data.fd, buf, sizeof(buf));
+
+        if (size == -1 && errno != EAGAIN)
+        {
+          perror("read ifd\n");
+          goto cleanup;
+        }
+
+        const struct inotify_event *event;
+        for (char *ptr = buf; ptr < buf + size;
+             ptr += sizeof(struct inotify_event) + event->len)
+        {
+          event = (const struct inotify_event *)ptr;
+          printf("%s\n", event->name);
+        }
       }
       else if (events[i].data.fd == sfd)
       {
         struct signalfd_siginfo fdsi;
-        ssize_t s = read(sfd, &fdsi, sizeof(fdsi));
+        ssize_t s = read(events[i].data.fd, &fdsi, sizeof(fdsi));
 
         if (s == sizeof(fdsi))
         {
