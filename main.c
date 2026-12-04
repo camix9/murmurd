@@ -39,18 +39,11 @@ int config_parse(const char *filename, Config *cnf);
 int config_destroy(Config *cnf);
 
 #define CONFIGPATH "config.conf"
+#define MAX_EPOLL_EVENTS 2
 
 int main(void)
 {
   int status = EXIT_FAILURE;
-
-  Config config = {0};
-
-  if (config_parse(CONFIGPATH, &config) == -1)
-  {
-    perror("parse_config\n");
-    return EXIT_FAILURE;
-  }
 
   int ifd, sfd, epfd;
   ifd = sfd = epfd = -1;
@@ -67,11 +60,10 @@ int main(void)
   sigaddset(&sigmask, SIGTERM);
   sigaddset(&sigmask, SIGINT);
 
-  // sigprocmask(SIG_BLOCK, &sigmask, NULL);
+  sigprocmask(SIG_BLOCK, &sigmask, NULL);
 
   if ((sfd = signalfd(-1, &sigmask, 0)) == -1)
   {
-
     perror("signalfd\n");
     goto cleanup;
   }
@@ -82,10 +74,78 @@ int main(void)
     goto cleanup;
   }
 
-  printf("ABSOLUTE UPPIES\n");
+  struct epoll_event ev;
 
-  status = EXIT_SUCCESS;
-  goto cleanup;
+  ev.events = EPOLLIN;
+  ev.data.fd = ifd;
+
+  if (epoll_ctl(epfd, EPOLL_CTL_ADD, ifd, &ev) == -1)
+  {
+    perror("epoll_ctl(ifd)\n");
+    goto cleanup;
+  }
+
+  ev.events = EPOLLIN;
+  ev.data.fd = sfd;
+
+  if (epoll_ctl(epfd, EPOLL_CTL_ADD, sfd, &ev) == -1)
+  {
+    perror("epoll_ctl(sfd)\n");
+    goto cleanup;
+  }
+
+  ////////
+  Config config = {0};
+
+  if (config_parse(CONFIGPATH, &config) == -1)
+  {
+    perror("parse_config\n");
+    goto cleanup;
+  }
+
+  Rule trule = {"demo", "demo1", "*", -1};
+
+  uint32_t mask = IN_CLOSE_WRITE | IN_MOVED_TO | IN_ONLYDIR;
+  trule.wd = inotify_add_watch(ifd, trule.srcdir, mask);
+  //////////
+
+  struct epoll_event events[MAX_EPOLL_EVENTS];
+
+  for (;;)
+  {
+    int n = epoll_wait(epfd, events, MAX_EPOLL_EVENTS, -1);
+
+    if (n == -1)
+    {
+      continue;
+    }
+
+    for (int i = 0; i < n; ++i)
+    {
+      if (events[i].data.fd == ifd)
+      {
+        char buf[100000000];
+        ssize_t rr = read(ifd, &buf, 100000000);
+      }
+      else if (events[i].data.fd == sfd)
+      {
+        struct signalfd_siginfo fdsi;
+        ssize_t s = read(sfd, &fdsi, sizeof(fdsi));
+
+        if (s == sizeof(fdsi))
+        {
+          switch (fdsi.ssi_signo)
+          {
+          case SIGINT:
+          case SIGTERM:
+            status = EXIT_SUCCESS;
+            goto cleanup;
+            break;
+          }
+        }
+      }
+    }
+  }
 
 cleanup:
   if (ifd != -1)
@@ -108,7 +168,6 @@ int config_parse(const char *filename, Config *cnf)
 
 int config_destroy(Config *cnf)
 {
-
   printf("config_destroy\n");
   return 1;
 }

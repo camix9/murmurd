@@ -1,5 +1,6 @@
 flake.lock
 *.o
+demo
 yeti
 valg
 gdb
