@@ -21,9 +21,9 @@ typedef struct
 
 typedef struct
 {
-  Rule *rules;
   int cap; // alloc mem
   int len; // actual size
+  Rule *rules;
 } Config;
 
 /**
@@ -42,6 +42,8 @@ int config_destroy(Config *cnf);
 
 int main(void)
 {
+  int status = EXIT_FAILURE;
+
   Config config = {0};
 
   if (config_parse(CONFIGPATH, &config) == -1)
@@ -50,14 +52,13 @@ int main(void)
     return EXIT_FAILURE;
   }
 
-  int ifd, sfd;
+  int ifd, sfd, epfd;
+  ifd = sfd = epfd = -1;
 
   if ((ifd = inotify_init1(IN_CLOEXEC)) == -1)
   {
     perror("inotify_init1\n");
-    config_destroy(&config);
-
-    return EXIT_FAILURE;
+    goto cleanup;
   }
 
   sigset_t sigmask;
@@ -72,34 +73,31 @@ int main(void)
   {
 
     perror("signalfd\n");
-
-    close(ifd);
-    config_destroy(&config);
-
-    return EXIT_FAILURE;
+    goto cleanup;
   }
-
-  int epfd;
 
   if ((epfd = epoll_create1(EPOLL_CLOEXEC)) == -1)
   {
     perror("epoll_create1\n");
-
-    close(ifd);
-    close(sfd);
-    config_destroy(&config);
-
-    return EXIT_FAILURE;
+    goto cleanup;
   }
 
-  // ABSOLUTE
-  // UPPIES
+  printf("ABSOLUTE UPPIES\n");
 
-  close(ifd);
-  close(sfd);
-  close(epfd);
+  status = EXIT_SUCCESS;
+  goto cleanup;
 
-  return EXIT_SUCCESS;
+cleanup:
+  if (ifd != -1)
+    close(ifd);
+  if (sfd != -1)
+    close(sfd);
+  if (epfd != -1)
+    close(epfd);
+
+  config_destroy(&config);
+
+  return status;
 }
 
 int config_parse(const char *filename, Config *cnf)
