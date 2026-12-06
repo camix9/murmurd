@@ -1,7 +1,9 @@
 flake.lock
 *.o
+
 demo
 demo1
-yeti
-valg
-gdb
+
+app
+dev
+debug

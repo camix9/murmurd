@@ -1,34 +1,47 @@
 CC=gcc
+SRCS=main.c config.c
+HDRS=config.h
 
-CFLAGSWARN= -Wall -Wextra -Wpedantic -Wshadow -Wconversion \
+CFLAGS=-std=c11 -Wall -Wextra -Wpedantic -Wshadow -Wconversion \
 			-Wcast-align -Wdouble-promotion -Wstrict-prototypes \
 			-Wmissing-prototypes -Wundef
-CFLAGSBASE= -std=c11 $(CFLAGSWARN) -fanalyzer
 
-CSANFLAGS=  $(CFLAGSBASE) -g -O1 -fno-omit-frame-pointer \
-			-fsanitize=address,undefined -fno-sanitize-recover=all
-VALFLAGS=   $(CFLAGSBASE) -g -O0
-GDBFLAGS=   $(CFLAGSBASE) -g3 -O0
+APP_FLAGS=-g -O1 -fno-omit-frame-pointer -fanalyzer \
+		-fsanitize=address,undefined -fno-sanitize-recover=all
+DBG_FLAGS=-g3 -O0
 
-CH=cppcheck
-CHFLAGS=--enable=all --inconclusive --std=c11 --language=c --check-level=exhaustive --suppress=missingIncludeSystem
-CHTMPLT=--template='{file}:{line} :: {severity}: {id}: {message}'
+LDLIBS=-lm
 
-LDFLAGS=-lm
+CPPCHECK=cppcheck
+CPPCHECK_FLAGS=--enable=all --inconclusive --std=c11 --language=c \
+			--check-level=exhaustive --suppress=missingIncludeSystem
+			--error-exitcode=1 \ 
+			--template='{file}:{line} :: {severity}: {id}: {message}'
 
-check: main.c
-	$(CH) $(CHFLAGS) $(CHTMPLT) $^
+VALGRIND=valgrind
+VALGRIND_FLAGS=--leak-check=full --show-leak-kinds=all --track-origins=yes \
+			--error-exitcode=1
+ARGS ?=
 
-yeti: main.c
-	$(CC) $(CSANFLAGS) $^ -o $@ $(LDFLAGS)
+.PHONY: all check memcheck clean
 
-valg: main.c
-	$(CC) $(VALFLAGS) $^ -o $@ $(LDFLAGS)
+all: app
 
-gdb: main.c
-	$(CC) $(GDBFLAGS) $^ -o $@ $(LDFLAGS)
+app: $(SRCS) $(HDRS)
+	$(CC) -std=c11 -O2 $(SRCS) -o $@
+	
+dev: $(SRCS) $(HDRS)
+	$(CC) $(CFLAGS) $(APP_FLAGS) $(SRCS) -o $@ $(LDLIBS)
 
+debug: $(SRCS) $(HDRS)
+	$(CC) $(CFLAGS) $(DBG_FLAGS) $(SRCS) -o $@ $(LDLIBS)
+
+check: $(SRCS)
+	$(CPPCHECK) $(CPPCHECK_FLAGS) $^
+
+memcheck: debug
+	$(VALGRIND) $(VALGRIND_FLAGS) ./debug $(ARGS)
+	
 clean:
-	rm -f *.o yeti valg gdb
+	rm -f *.o app dev debug
 
-.PHONY: check clean yeti valg gdb

@@ -15,11 +15,16 @@
       devShells.${system}.default = pkgs.mkShell {
         packages = with pkgs; [
           gcc
+          gnumake
           gdb
-          valgrind
-          cppcheck
           clang
           clang-tools
+
+          cppcheck
+          valgrind
+          hyperfine
+          strace
+          perf
         ];
       };
     };
