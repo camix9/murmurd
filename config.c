@@ -1,9 +1,14 @@
 #define _GNU_SOURCE
 
 #include "config.h"
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+static int grow(Config *cfg);
+static int bsearchwd(const Rule *rules, int len, int target);
+static int cmp_rules(const void *a, const void *b);
 
 int cfgload(FILE *fp, Config *cfg)
 {
@@ -11,18 +16,15 @@ int cfgload(FILE *fp, Config *cfg)
     size_t len = 0;
     ssize_t read = 0;
 
-    int srcnline = 0;
-
     while ((read = getline(&line, &len, fp)) != -1) {
-        if (config_grow(cfg) < 0) {
-            perror("config_grow");
-            break;
+        if (grow(cfg) < 0) {
+            perror("grow");
+            return -1;
         }
 
-        Rule *r = &cfg->rules[cfg->rulen];
+        Rule *r = &cfg->rules[cfg->len];
         memset(r, 0, sizeof *r);
 
-        r->srcline = ++srcnline;
         r->srcdir = strdup(line);
         r->mvdir = strdup(line);
         r->pattern = strdup(line);
@@ -34,43 +36,39 @@ int cfgload(FILE *fp, Config *cfg)
             free(r->mvdir);
             free(r->pattern);
 
-            break;
+            return -1;
         }
 
-        cfg->rulen++;
+        cfg->len++;
     }
 
     free(line);
-
-    return srcnline;
+    return 1;
 }
 
 void cfgfree(Config *cfg)
 {
-    while (--cfg->rulen >= 0) {
-        free(cfg->rules[cfg->rulen].mvdir);
-        free(cfg->rules[cfg->rulen].pattern);
-        free(cfg->rules[cfg->rulen].srcdir);
+    while (--cfg->len >= 0) {
+        free(cfg->rules[cfg->len].mvdir);
+        free(cfg->rules[cfg->len].pattern);
+        free(cfg->rules[cfg->len].srcdir);
 
-        cfg->rules[cfg->rulen].srcdir = NULL;
-        cfg->rules[cfg->rulen].pattern = NULL;
-        cfg->rules[cfg->rulen].mvdir = NULL;
+        cfg->rules[cfg->len].srcdir = NULL;
+        cfg->rules[cfg->len].pattern = NULL;
+        cfg->rules[cfg->len].mvdir = NULL;
     }
 
     free(cfg->rules);
     cfg->rules = NULL;
-
-    free(cfg->by_wd);
-    cfg->by_wd = NULL;
 }
 
-static int config_grow(Config *cfg)
+static int grow(Config *cfg)
 {
-    if (cfg->rulen < cfg->rucap)
+    if (cfg->len < cfg->cap)
         return 0;
 
     Rule *tmp = NULL;
-    int newcap = cfg->rucap ? cfg->rucap * 2 : 1;
+    int newcap = cfg->cap ? cfg->cap * 2 : 1;
 
     tmp = realloc(cfg->rules, newcap * (sizeof(Rule)));
 
@@ -78,7 +76,7 @@ static int config_grow(Config *cfg)
         return -1;
 
     cfg->rules = tmp;
-    cfg->rucap = newcap;
+    cfg->cap = newcap;
 
     return 0;
 }

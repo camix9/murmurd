@@ -2,34 +2,28 @@
 #define CONFIG_H
 
 #include <stdio.h>
+#include <stddef.h>
 
 typedef struct {
     char *srcdir;
     char *mvdir;
     char *pattern;
 
-    int srcline;
+    // int srcline; // line num based sort
     int wd;
 } Rule;
 
 typedef struct {
-    int first;
-    int count;
-} WdIndex;
+    int cap;
+    int len;
 
-typedef struct {
-    int rucap;
-    int rulen;
     Rule *rules;
-
-    WdIndex *by_wd;
-    int wdlen;
 } Config;
+
+// WdIndex 'd be unnecessary premature optimization
+// no one will use it w/ 10^9 rules
 
 int cfgload(FILE *fp, Config *cfg);
 void cfgfree(Config *cfg);
-
-static int config_fill_rule();
-static int config_grow(Config *cfg);
 
 #endif
