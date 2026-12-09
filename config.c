@@ -12,6 +12,8 @@ static int cmp_rules(const void *a, const void *b);
 
 int cfgload(FILE *fp, Config *cfg)
 {
+    int status = EXIT_SUCCESS;
+
     char *line = NULL;
     size_t len = 0;
     ssize_t read = 0;
@@ -19,7 +21,8 @@ int cfgload(FILE *fp, Config *cfg)
     while ((read = getline(&line, &len, fp)) != -1) {
         if (grow(cfg) < 0) {
             perror("grow");
-            return -1;
+            status = EXIT_FAILURE;
+            break;
         }
 
         Rule *r = &cfg->rules[cfg->len];
@@ -36,14 +39,20 @@ int cfgload(FILE *fp, Config *cfg)
             free(r->mvdir);
             free(r->pattern);
 
-            return -1;
+            status = EXIT_FAILURE;
+            break;
         }
 
         cfg->len++;
     }
 
+    if (ferror(fp)) {
+        perror("getline");
+        status = EXIT_FAILURE;
+    }
+
     free(line);
-    return 1;
+    return status;
 }
 
 void cfgfree(Config *cfg)
