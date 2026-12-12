@@ -6,9 +6,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define FIELD_AMOUNT 3
+
 static int grow(Config *cfg);
 static int bsearchwd(const Rule *rules, int len, int target);
 static int cmp_rules(const void *a, const void *b);
+static int split_line_to_rules(char *line, char **buf, int size);
 
 int cfgload(FILE *fp, Config *cfg)
 {
@@ -28,11 +31,20 @@ int cfgload(FILE *fp, Config *cfg)
         Rule *r = &cfg->rules[cfg->len];
         memset(r, 0, sizeof *r);
 
-        r->srcdir = strdup(line);
-        r->mvdir = strdup(line);
-        r->pattern = strdup(line);
+        line[strcspn(line, "\r\n")] = '\0';
 
-        if (!r->srcdir || !r->mvdir || !r->pattern) {
+        if (line[0] == '\0' || line[0] == '#')
+            continue;
+
+        char *buf[FIELD_AMOUNT];
+        if (split_line_to_rules(line, buf, FIELD_AMOUNT) != FIELD_AMOUNT)
+            continue;
+
+        r->srcdir = strdup(buf[0]);
+        r->pattern = strdup(buf[1]);
+        r->mvdir = strdup(buf[2]);
+
+        if (!r->srcdir || !r->pattern || !r->mvdir) {
             perror("strdup");
 
             free(r->srcdir);
@@ -127,4 +139,23 @@ static int bsearchwd(const Rule *rules, int len, int target)
     if (rules[l].wd == target)
         return l;
     return -1;
+}
+
+static int split_line_to_rules(char *line, char **buf, int size)
+{
+    int n = 0;
+    char *rest = line;
+
+    while (rest && n < size) {
+        buf[n++] = rest;
+        char *t = strchr(rest, '\t');
+        if (t) {
+            *t = '\0';
+            rest = t + 1;
+        } else {
+            rest = NULL;
+        }
+    }
+
+    return n;
 }
