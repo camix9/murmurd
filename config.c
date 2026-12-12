@@ -9,8 +9,6 @@
 #define FIELD_AMOUNT 3
 
 static int grow(Config *cfg);
-static int bsearchwd(const Rule *rules, int len, int target);
-static int cmp_rules(const void *a, const void *b);
 static int split_line_to_rules(char *line, char **buf, int size);
 
 int cfgload(FILE *fp, Config *cfg)
@@ -100,45 +98,6 @@ static int grow(Config *cfg)
     cfg->cap = newcap;
 
     return 0;
-}
-
-static int cmp_rules(const void *a, const void *b)
-{
-    const Rule *x = (const Rule *)a;
-    const Rule *y = (const Rule *)b;
-
-    if (x->wd > y->wd)
-        return 1;
-    if (x->wd < y->wd)
-        return -1;
-
-    if (strlen(x->pattern) < strlen(y->pattern))
-        return 1;
-    if (strlen(x->pattern) > strlen(y->pattern))
-        return -1;
-
-    return 0;
-}
-
-static int bsearchwd(const Rule *rules, int len, int target)
-{
-    if (len <= 0)
-        return -1;
-
-    int l = 0;
-    int r = len - 1;
-
-    while (l < r) {
-        int mid = l + (r - l) / 2;
-        if (rules[mid].wd < target)
-            l = mid + 1;
-        else
-            r = mid;
-    }
-
-    if (rules[l].wd == target)
-        return l;
-    return -1;
 }
 
 static int split_line_to_rules(char *line, char **buf, int size)
