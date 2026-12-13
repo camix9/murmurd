@@ -20,8 +20,9 @@
 static int cmp_rules(const void *a, const void *b);
 static int bsearchwd(const Rule *rules, int len, int target);
 static int sighandler(int fd);
+static void handle_event(const Config *cfg, const struct inotify_event *ev);
 
-#define CONFIGPATH "testo"
+#define CONFIGPATH "config.conf"
 #define MAX_EPOLL_EVENTS 2
 #define READ_BUFSIZE 4096
 
@@ -44,17 +45,17 @@ int main(void)
     ifd = sfd = epfd = -1;
     if ((ifd = inotify_init1(IN_CLOEXEC)) == -1) {
         perror("inotify_init1\n");
-        goto cleanup;
+        goto out;
     }
 
     if ((sfd = signalfd(-1, &sigmask, 0)) == -1) {
         perror("signalfd\n");
-        goto cleanup;
+        goto cleanup_ifd;
     }
 
     if ((epfd = epoll_create1(EPOLL_CLOEXEC)) == -1) {
         perror("epoll_create1\n");
-        goto cleanup;
+        goto cleanup_sfd;
     }
 
     struct epoll_event ev;
@@ -64,7 +65,7 @@ int main(void)
 
     if (epoll_ctl(epfd, EPOLL_CTL_ADD, ifd, &ev) == -1) {
         perror("epoll_ctl(ifd)\n");
-        goto cleanup;
+        goto cleanup_epfd;
     }
 
     ev.events = EPOLLIN;
@@ -72,7 +73,7 @@ int main(void)
 
     if (epoll_ctl(epfd, EPOLL_CTL_ADD, sfd, &ev) == -1) {
         perror("epoll_ctl(sfd)\n");
-        goto cleanup;
+        goto cleanup_epfd;
     }
 
     // set up configuration
@@ -80,12 +81,12 @@ int main(void)
     FILE *fp = fopen(CONFIGPATH, "r");
     if (!fp) {
         perror("no config exists");
-        goto cleanup;
+        goto cleanup_epfd;
     }
 
     if (cfgload(fp, &config) == -1) {
         perror("parse_config\n");
-        goto cleanup;
+        goto cleanup_fp;
     }
 
     for (int i = 0; i < config.len; i++) {
@@ -110,7 +111,7 @@ int main(void)
             if (errno == EINTR)
                 continue;
             perror("epoll_wait\n");
-            goto cleanup;
+            goto cleanup_cfg;
         }
 
         for (int i = 0; i < n; ++i) {
@@ -121,7 +122,7 @@ int main(void)
 
                 if (size == -1 && errno != EAGAIN) {
                     perror("read ifd\n");
-                    goto cleanup;
+                    goto cleanup_cfg;
                 }
 
                 const struct inotify_event *event;
@@ -134,54 +135,27 @@ int main(void)
                     // pdf, all images may get corrupted during copying
                     // like 16/18 times
                     // guess smt wrong w/ flags
-                    Rule *rules = config.rules;
-                    int target_i = bsearchwd(rules, config.len, event->wd);
-
-                    for (int j = target_i; rules[j].wd == event->wd; j++) {
-                        if (fnmatch(rules->pattern, event->name,
-                                    FNM_PATHNAME) == 0) {
-                            int srcdirfd =
-                                open(rules->srcdir, O_DIRECTORY | O_NONBLOCK);
-                            if (srcdirfd == -1) {
-                                perror("open srcdir");
-                                continue;
-                            }
-                            int mvdirfd =
-                                open(rules->mvdir, O_DIRECTORY | O_NONBLOCK);
-                            if (mvdirfd == -1) {
-                                close(srcdirfd);
-                                perror("open mvdir");
-                                continue;
-                            }
-
-                            renameat2(srcdirfd, event->name, mvdirfd,
-                                      event->name, RENAME_NOREPLACE);
-
-                            close(srcdirfd);
-                            close(mvdirfd);
-                        }
-                        printf("srcdir: %s, pattern: %s, mvdir: %s\n",
-                               rules->srcdir, rules->pattern, rules->mvdir);
-                    }
+                    handle_event(&config, event);
                 }
             } else if (events[i].data.fd == sfd) {
                 status = sighandler(events[i].data.fd);
                 if (status == EXIT_SUCCESS)
-                    goto cleanup;
+                    goto cleanup_cfg;
             }
         }
     }
 
-cleanup:
-    if (ifd != -1)
-        close(ifd);
-    if (sfd != -1)
-        close(sfd);
-    if (epfd != -1)
-        close(epfd);
-
+cleanup_cfg:
     cfgfree(&config);
-
+cleanup_fp:
+    fclose(fp);
+cleanup_epfd:
+    close(epfd);
+cleanup_sfd:
+    close(sfd);
+cleanup_ifd:
+    close(ifd);
+out:
     return status;
 }
 
@@ -244,4 +218,33 @@ static int bsearchwd(const Rule *rules, int len, int target)
     if (rules[l].wd == target)
         return l;
     return -1;
+}
+
+static void handle_event(const Config *cfg, const struct inotify_event *ev)
+{
+    Rule *rules = cfg->rules;
+    int target_i = bsearchwd(rules, cfg->len, ev->wd);
+
+    for (int j = target_i; rules[j].wd == ev->wd; j++) {
+        if (fnmatch(rules[j].pattern, ev->name, FNM_PERIOD) == 0) {
+            int srcdirfd = open(rules->srcdir, O_DIRECTORY | O_NONBLOCK);
+            if (srcdirfd == -1) {
+                perror("open srcdir");
+                continue;
+            }
+
+            int mvdirfd = open(rules->mvdir, O_DIRECTORY | O_NONBLOCK);
+            if (mvdirfd == -1) {
+                close(srcdirfd);
+                perror("open mvdir");
+                continue;
+            }
+
+            renameat2(srcdirfd, ev->name, mvdirfd, ev->name, RENAME_NOREPLACE);
+
+            close(srcdirfd);
+            close(mvdirfd);
+            break;
+        }
+    }
 }
