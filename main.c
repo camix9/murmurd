@@ -17,8 +17,6 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-static int cmp_rules(const void *a, const void *b);
-static int bsearchwd(const Rule *rules, int len, int target);
 static int sighandler(int fd);
 static void handle_event(const Config *cfg, const struct inotify_event *ev);
 
@@ -99,8 +97,6 @@ int main(void)
         }
     }
 
-    qsort(config.rules, config.len, sizeof(Rule), cmp_rules);
-
     struct epoll_event events[MAX_EPOLL_EVENTS];
 
     // doing the job
@@ -129,12 +125,10 @@ int main(void)
                 for (char *ptr = buf; ptr < buf + size;
                      ptr += sizeof(struct inotify_event) + event->len) {
                     event = (const struct inotify_event *)ptr;
-                    // it does not work.
+                    // it does not work as expected.
                     // BUG: double renameat2
-                    // it works correct only w/ simple text file
-                    // pdf, all images may get corrupted during copying
-                    // like 16/18 times
-                    // guess smt wrong w/ flags
+                    // if file w/ same name already exists in mvdir
+                    // or if several files are moved to srcdir at once
                     handle_event(&config, event);
                 }
             } else if (events[i].data.fd == sfd) {
@@ -181,70 +175,39 @@ static int sighandler(int fd)
     return result;
 }
 
-static int cmp_rules(const void *a, const void *b)
-{
-    const Rule *x = (const Rule *)a;
-    const Rule *y = (const Rule *)b;
-
-    if (x->wd > y->wd)
-        return 1;
-    if (x->wd < y->wd)
-        return -1;
-
-    if (strlen(x->pattern) < strlen(y->pattern))
-        return 1;
-    if (strlen(x->pattern) > strlen(y->pattern))
-        return -1;
-
-    return 0;
-}
-
-static int bsearchwd(const Rule *rules, int len, int target)
-{
-    if (len <= 0)
-        return -1;
-
-    int l = 0;
-    int r = len - 1;
-
-    while (l < r) {
-        int mid = l + (r - l) / 2;
-        if (rules[mid].wd < target)
-            l = mid + 1;
-        else
-            r = mid;
-    }
-
-    if (rules[l].wd == target)
-        return l;
-    return -1;
-}
-
 static void handle_event(const Config *cfg, const struct inotify_event *ev)
 {
-    Rule *rules = cfg->rules;
-    int target_i = bsearchwd(rules, cfg->len, ev->wd);
+    for (int i = 0; i < cfg->len; i++) {
+        Rule *r = &cfg->rules[i];
+        int match = fnmatch(r->pattern, ev->name, FNM_PERIOD | FNM_PATHNAME);
 
-    for (int j = target_i; rules[j].wd == ev->wd; j++) {
-        if (fnmatch(rules[j].pattern, ev->name, FNM_PERIOD) == 0) {
-            int srcdirfd = open(rules->srcdir, O_DIRECTORY | O_NONBLOCK);
-            if (srcdirfd == -1) {
-                perror("open srcdir");
-                continue;
-            }
+        if (match != 0)
+            continue;
 
-            int mvdirfd = open(rules->mvdir, O_DIRECTORY | O_NONBLOCK);
-            if (mvdirfd == -1) {
-                close(srcdirfd);
-                perror("open mvdir");
-                continue;
-            }
+        int mask = O_DIRECTORY | O_NONBLOCK;
 
-            renameat2(srcdirfd, ev->name, mvdirfd, ev->name, RENAME_NOREPLACE);
+        printf("%s %s %s\n", r->srcdir, r->pattern, r->mvdir);
 
-            close(srcdirfd);
-            close(mvdirfd);
-            break;
+        int srcdirfd = open(r->srcdir, mask);
+
+        if (srcdirfd == -1) {
+            perror("open srcdir");
+            continue;
         }
+
+        int mvdirfd = open(r->mvdir, mask);
+
+        if (mvdirfd == -1) {
+            close(srcdirfd);
+            perror("open mvdir");
+            continue;
+        }
+
+        renameat2(srcdirfd, ev->name, mvdirfd, ev->name, RENAME_NOREPLACE);
+
+        close(srcdirfd);
+        close(mvdirfd);
+
+        break;
     }
 }
