@@ -71,14 +71,10 @@ void cfgfree(Config *cfg)
         free(cfg->rules[cfg->len].mvdir);
         free(cfg->rules[cfg->len].pattern);
         free(cfg->rules[cfg->len].srcdir);
-
-        cfg->rules[cfg->len].srcdir = NULL;
-        cfg->rules[cfg->len].pattern = NULL;
-        cfg->rules[cfg->len].mvdir = NULL;
     }
 
     free(cfg->rules);
-    cfg->rules = NULL;
+    *cfg = (Config){0};
 }
 
 static int grow(Config *cfg)
