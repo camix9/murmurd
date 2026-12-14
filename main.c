@@ -42,17 +42,17 @@ int main(void)
 
     ifd = sfd = epfd = -1;
     if ((ifd = inotify_init1(IN_CLOEXEC)) == -1) {
-        perror("inotify_init1\n");
+        perror("inotify_init1");
         goto out;
     }
 
     if ((sfd = signalfd(-1, &sigmask, 0)) == -1) {
-        perror("signalfd\n");
+        perror("signalfd");
         goto cleanup_ifd;
     }
 
     if ((epfd = epoll_create1(EPOLL_CLOEXEC)) == -1) {
-        perror("epoll_create1\n");
+        perror("epoll_create1");
         goto cleanup_sfd;
     }
 
@@ -62,7 +62,7 @@ int main(void)
     ev.data.fd = ifd;
 
     if (epoll_ctl(epfd, EPOLL_CTL_ADD, ifd, &ev) == -1) {
-        perror("epoll_ctl(ifd)\n");
+        perror("epoll_ctl(ifd)");
         goto cleanup_epfd;
     }
 
@@ -70,7 +70,7 @@ int main(void)
     ev.data.fd = sfd;
 
     if (epoll_ctl(epfd, EPOLL_CTL_ADD, sfd, &ev) == -1) {
-        perror("epoll_ctl(sfd)\n");
+        perror("epoll_ctl(sfd)");
         goto cleanup_epfd;
     }
 
@@ -82,9 +82,9 @@ int main(void)
         goto cleanup_epfd;
     }
 
-    if (cfgload(fp, &config) == -1) {
-        perror("parse_config\n");
-        goto cleanup_fp;
+    if (cfgload(fp, &config) != EXIT_SUCCESS) {
+        perror("parse_config");
+        goto cleanup_cfg;
     }
 
     for (int i = 0; i < config.len; i++) {
@@ -141,7 +141,6 @@ int main(void)
 
 cleanup_cfg:
     cfgfree(&config);
-cleanup_fp:
     fclose(fp);
 cleanup_epfd:
     close(epfd);
@@ -160,7 +159,7 @@ static int sighandler(int fd)
     struct signalfd_siginfo fdsi;
     ssize_t s = read(fd, &fdsi, sizeof(fdsi));
 
-    if (s >= 0 && s == sizeof(fdsi)) {
+    if (s == sizeof(fdsi)) {
         switch (fdsi.ssi_signo) {
         case SIGINT:
         case SIGTERM:
@@ -177,8 +176,15 @@ static int sighandler(int fd)
 
 static void handle_event(const Config *cfg, const struct inotify_event *ev)
 {
+    if (ev->len == 0 || (ev->mask & IN_ISDIR))
+        return;
+
     for (int i = 0; i < cfg->len; i++) {
         Rule *r = &cfg->rules[i];
+
+        if (r->wd != ev->wd)
+            continue;
+
         int match = fnmatch(r->pattern, ev->name, FNM_PERIOD | FNM_PATHNAME);
 
         if (match != 0)
