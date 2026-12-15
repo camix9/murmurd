@@ -17,14 +17,10 @@
           gcc
           gnumake
           gdb
-          clang
-          clang-tools
 
           cppcheck
           valgrind
-          hyperfine
           strace
-          perf
         ];
       };
     };

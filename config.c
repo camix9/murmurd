@@ -6,12 +6,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define FIELD_AMOUNT 3
+#define NFIELDS 3
 
 static int grow(Config *cfg);
-static int bsearchwd(const Rule *rules, int len, int target);
-static int cmp_rules(const void *a, const void *b);
-static int split_line_to_rules(char *line, char **buf, int size);
+static int split_fields(char *line, char **buf, int size);
 
 int cfgload(FILE *fp, Config *cfg)
 {
@@ -36,8 +34,8 @@ int cfgload(FILE *fp, Config *cfg)
         if (line[0] == '\0' || line[0] == '#')
             continue;
 
-        char *buf[FIELD_AMOUNT];
-        if (split_line_to_rules(line, buf, FIELD_AMOUNT) != FIELD_AMOUNT)
+        char *buf[NFIELDS];
+        if (split_fields(line, buf, NFIELDS) != NFIELDS)
             continue;
 
         r->srcdir = strdup(buf[0]);
@@ -73,14 +71,10 @@ void cfgfree(Config *cfg)
         free(cfg->rules[cfg->len].mvdir);
         free(cfg->rules[cfg->len].pattern);
         free(cfg->rules[cfg->len].srcdir);
-
-        cfg->rules[cfg->len].srcdir = NULL;
-        cfg->rules[cfg->len].pattern = NULL;
-        cfg->rules[cfg->len].mvdir = NULL;
     }
 
     free(cfg->rules);
-    cfg->rules = NULL;
+    *cfg = (Config){0};
 }
 
 static int grow(Config *cfg)
@@ -91,7 +85,7 @@ static int grow(Config *cfg)
     Rule *tmp = NULL;
     int newcap = cfg->cap ? cfg->cap * 2 : 1;
 
-    tmp = realloc(cfg->rules, newcap * (sizeof(Rule)));
+    tmp = realloc(cfg->rules, (size_t)newcap * (sizeof(Rule)));
 
     if (!tmp)
         return -1;
@@ -102,46 +96,7 @@ static int grow(Config *cfg)
     return 0;
 }
 
-static int cmp_rules(const void *a, const void *b)
-{
-    const Rule *x = (const Rule *)a;
-    const Rule *y = (const Rule *)b;
-
-    if (x->wd > y->wd)
-        return 1;
-    if (x->wd < y->wd)
-        return -1;
-
-    if (strlen(x->pattern) < strlen(y->pattern))
-        return 1;
-    if (strlen(x->pattern) > strlen(y->pattern))
-        return -1;
-
-    return 0;
-}
-
-static int bsearchwd(const Rule *rules, int len, int target)
-{
-    if (len <= 0)
-        return -1;
-
-    int l = 0;
-    int r = len - 1;
-
-    while (l < r) {
-        int mid = l + (r - l) / 2;
-        if (rules[mid].wd < target)
-            l = mid + 1;
-        else
-            r = mid;
-    }
-
-    if (rules[l].wd == target)
-        return l;
-    return -1;
-}
-
-static int split_line_to_rules(char *line, char **buf, int size)
+static int split_fields(char *line, char **buf, int size)
 {
     int n = 0;
     char *rest = line;

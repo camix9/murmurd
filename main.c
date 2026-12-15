@@ -1,6 +1,6 @@
 #define _GNU_SOURCE
-// #define _POSIX_C_SOURCE 200809L
 
+#include "config.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <fnmatch.h>
@@ -9,29 +9,15 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/epoll.h>
 #include <sys/inotify.h>
 #include <sys/signalfd.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
-typedef struct {
-    char *srcdir;
-    char *mvdir;
-    char *pattern;
-
-    int wd;
-} Rule;
-
-typedef struct {
-    int cap; // alloc mem
-    int len; // actual size
-    Rule *rules;
-} Config;
-
-static int config_parse(const char *filename, Config *cnf);
-static int config_destroy(Config *cnf);
 static int sighandler(int fd);
+static void handle_event(const Config *cfg, const struct inotify_event *ev);
 
 #define CONFIGPATH "config.conf"
 #define MAX_EPOLL_EVENTS 2
@@ -53,20 +39,20 @@ int main(void)
     int status = EXIT_FAILURE;
     int ifd, sfd, epfd;
 
-    ifd = sfd = epfd = -1;
+    sfd = epfd = -1;
     if ((ifd = inotify_init1(IN_CLOEXEC)) == -1) {
-        perror("inotify_init1\n");
-        goto cleanup;
+        perror("inotify_init1");
+        goto out;
     }
 
     if ((sfd = signalfd(-1, &sigmask, 0)) == -1) {
-        perror("signalfd\n");
-        goto cleanup;
+        perror("signalfd");
+        goto cleanup_ifd;
     }
 
     if ((epfd = epoll_create1(EPOLL_CLOEXEC)) == -1) {
-        perror("epoll_create1\n");
-        goto cleanup;
+        perror("epoll_create1");
+        goto cleanup_sfd;
     }
 
     struct epoll_event ev;
@@ -75,25 +61,39 @@ int main(void)
     ev.data.fd = ifd;
 
     if (epoll_ctl(epfd, EPOLL_CTL_ADD, ifd, &ev) == -1) {
-        perror("epoll_ctl(ifd)\n");
-        goto cleanup;
+        perror("epoll_ctl(ifd)");
+        goto cleanup_epfd;
     }
 
     ev.events = EPOLLIN;
     ev.data.fd = sfd;
 
     if (epoll_ctl(epfd, EPOLL_CTL_ADD, sfd, &ev) == -1) {
-        perror("epoll_ctl(sfd)\n");
-        goto cleanup;
+        perror("epoll_ctl(sfd)");
+        goto cleanup_epfd;
     }
 
     // set up configuration
-
     Config config = {0};
+    FILE *fp = fopen(CONFIGPATH, "r");
+    if (!fp) {
+        perror("no config exists");
+        goto cleanup_epfd;
+    }
 
-    if (config_parse(CONFIGPATH, &config) == -1) {
-        perror("parse_config\n");
-        goto cleanup;
+    if (cfgload(fp, &config) != EXIT_SUCCESS) {
+        perror("parse_config");
+        goto cleanup_cfg;
+    }
+
+    for (int i = 0; i < config.len; i++) {
+        Rule *r = &config.rules[i];
+        r->wd = inotify_add_watch(ifd, r->srcdir,
+                                  IN_CLOSE_WRITE | IN_MOVED_TO | IN_ONLYDIR);
+        if (r->wd < 0) {
+            perror("inotify_add_watch");
+            continue;
+        }
     }
 
     struct epoll_event events[MAX_EPOLL_EVENTS];
@@ -106,7 +106,7 @@ int main(void)
             if (errno == EINTR)
                 continue;
             perror("epoll_wait\n");
-            goto cleanup;
+            goto cleanup_cfg;
         }
 
         for (int i = 0; i < n; ++i) {
@@ -117,81 +117,34 @@ int main(void)
 
                 if (size == -1 && errno != EAGAIN) {
                     perror("read ifd\n");
-                    goto cleanup;
+                    goto cleanup_cfg;
                 }
 
                 const struct inotify_event *event;
                 for (char *ptr = buf; ptr < buf + size;
                      ptr += sizeof(struct inotify_event) + event->len) {
                     event = (const struct inotify_event *)ptr;
-                    // it may be good to use here hash table
-                    // todo: worth check how much higher the perfomance will be
-                    /* it works, just waiting for config
-                    for (int j = 0; j < config_demo.len; j++)
-                    {
-                      Rule *rules = config_demo.rules;
-
-                      if (rules->wd == event->wd)
-                      {
-                        if (fnmatch(rules->pattern, event->name, FNM_PATHNAME)
-                    == 0)
-                        {
-                          int srcdirfd = open(rules->srcdir, O_DIRECTORY |
-                    O_NONBLOCK); if (srcdirfd == -1)
-                          {
-                            perror("open srcdir");
-                            continue;
-                          }
-                          int mvdirfd = open(rules->mvdir, O_DIRECTORY |
-                    O_NONBLOCK); if (mvdirfd == -1)
-                          {
-                            close(srcdirfd);
-                            perror("open mvdir");
-                            continue;
-                          }
-
-                          renameat2(srcdirfd, event->name, mvdirfd, event->name,
-                                    RENAME_NOREPLACE);
-
-                          close(srcdirfd);
-                          close(mvdirfd);
-                        }
-                        printf("srcdir: %s, pattern: %s, mvdir: %s\n",
-                    rules->srcdir, rules->pattern, rules->mvdir);
-                      }
-                    } */
+                    handle_event(&config, event);
                 }
             } else if (events[i].data.fd == sfd) {
                 status = sighandler(events[i].data.fd);
                 if (status == EXIT_SUCCESS)
-                    goto cleanup;
+                    goto cleanup_cfg;
             }
         }
     }
 
-cleanup:
-    if (ifd != -1)
-        close(ifd);
-    if (sfd != -1)
-        close(sfd);
-    if (epfd != -1)
-        close(epfd);
-
-    config_destroy(&config);
-
+cleanup_cfg:
+    cfgfree(&config);
+    fclose(fp);
+cleanup_epfd:
+    close(epfd);
+cleanup_sfd:
+    close(sfd);
+cleanup_ifd:
+    close(ifd);
+out:
     return status;
-}
-
-static int config_parse(const char *filename, Config *cnf)
-{
-    printf("config_parse\n");
-    return 1;
-}
-
-static int config_destroy(Config *cnf)
-{
-    printf("config_destroy\n");
-    return 1;
 }
 
 static int sighandler(int fd)
@@ -201,7 +154,7 @@ static int sighandler(int fd)
     struct signalfd_siginfo fdsi;
     ssize_t s = read(fd, &fdsi, sizeof(fdsi));
 
-    if (s >= 0 && s == sizeof(fdsi)) {
+    if (s == sizeof(fdsi)) {
         switch (fdsi.ssi_signo) {
         case SIGINT:
         case SIGTERM:
@@ -214,4 +167,58 @@ static int sighandler(int fd)
     }
 
     return result;
+}
+
+static void handle_event(const Config *cfg, const struct inotify_event *ev)
+{
+    if (ev->len == 0 || (ev->mask & IN_ISDIR))
+        return;
+
+    for (int i = 0; i < cfg->len; i++) {
+        Rule *r = &cfg->rules[i];
+
+        if (r->wd != ev->wd)
+            continue;
+
+        if (r->wd != ev->wd ||
+            fnmatch(r->pattern, ev->name, FNM_PERIOD | FNM_PATHNAME) != 0)
+            continue;
+
+        int mask = O_DIRECTORY | O_NONBLOCK;
+
+        printf("%s %s %s\n", r->srcdir, r->pattern, r->mvdir);
+
+        int srcdirfd = open(r->srcdir, mask);
+
+        if (srcdirfd == -1) {
+            perror("open srcdir");
+            continue;
+        }
+
+        struct stat st;
+        if (fstatat(srcdirfd, ev->name, &st, AT_SYMLINK_NOFOLLOW) == -1 ||
+            !S_ISREG(st.st_mode) || st.st_size == 0) {
+            close(srcdirfd);
+            continue;
+        }
+
+        int mvdirfd = open(r->mvdir, mask);
+
+        if (mvdirfd == -1) {
+            close(srcdirfd);
+            perror("open mvdir");
+            continue;
+        }
+
+        if (renameat2(srcdirfd, ev->name, mvdirfd, ev->name,
+                      RENAME_NOREPLACE) == -1) {
+            fprintf(stderr, "move %s/%s -> %s\n", r->srcdir, r->pattern,
+                    r->mvdir);
+        }
+
+        close(srcdirfd);
+        close(mvdirfd);
+
+        break;
+    }
 }
