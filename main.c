@@ -1,5 +1,4 @@
 #define _GNU_SOURCE
-// #define _POSIX_C_SOURCE 200809L
 
 #include "config.h"
 #include <errno.h>
@@ -40,7 +39,7 @@ int main(void)
     int status = EXIT_FAILURE;
     int ifd, sfd, epfd;
 
-    ifd = sfd = epfd = -1;
+    sfd = epfd = -1;
     if ((ifd = inotify_init1(IN_CLOEXEC)) == -1) {
         perror("inotify_init1");
         goto out;
@@ -125,10 +124,6 @@ int main(void)
                 for (char *ptr = buf; ptr < buf + size;
                      ptr += sizeof(struct inotify_event) + event->len) {
                     event = (const struct inotify_event *)ptr;
-                    // it does not work as expected.
-                    // BUG: double renameat2
-                    // if file w/ same name already exists in mvdir
-                    // or if several files are moved to srcdir at once
                     handle_event(&config, event);
                 }
             } else if (events[i].data.fd == sfd) {
@@ -185,9 +180,8 @@ static void handle_event(const Config *cfg, const struct inotify_event *ev)
         if (r->wd != ev->wd)
             continue;
 
-        int match = fnmatch(r->pattern, ev->name, FNM_PERIOD | FNM_PATHNAME);
-
-        if (match != 0)
+        if (r->wd != ev->wd ||
+            fnmatch(r->pattern, ev->name, FNM_PERIOD | FNM_PATHNAME) != 0)
             continue;
 
         int mask = O_DIRECTORY | O_NONBLOCK;
@@ -201,6 +195,13 @@ static void handle_event(const Config *cfg, const struct inotify_event *ev)
             continue;
         }
 
+        struct stat st;
+        if (fstatat(srcdirfd, ev->name, &st, AT_SYMLINK_NOFOLLOW) == -1 ||
+            !S_ISREG(st.st_mode) || st.st_size == 0) {
+            close(srcdirfd);
+            continue;
+        }
+
         int mvdirfd = open(r->mvdir, mask);
 
         if (mvdirfd == -1) {
@@ -209,7 +210,11 @@ static void handle_event(const Config *cfg, const struct inotify_event *ev)
             continue;
         }
 
-        renameat2(srcdirfd, ev->name, mvdirfd, ev->name, RENAME_NOREPLACE);
+        if (renameat2(srcdirfd, ev->name, mvdirfd, ev->name,
+                      RENAME_NOREPLACE) == -1) {
+            fprintf(stderr, "move %s/%s -> %s\n", r->srcdir, r->pattern,
+                    r->mvdir);
+        }
 
         close(srcdirfd);
         close(mvdirfd);
